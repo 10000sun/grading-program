@@ -84,8 +84,9 @@
 
   // 백분위: (자신보다 낮은 인원 + 동점자(본인 포함)/2) / 전체 * 100
   const pctile = (arr, x) => ((arr.filter((v) => v < x).length + arr.filter((v) => v === x).length / 2) / arr.length) * 100;
-  const CUTS = [4, 11, 23, 40, 60, 77, 89, 96, 100];
-  const gradeOf = (arr, x) => CUTS.findIndex((c) => (arr.filter((v) => v >= x).length / arr.length) * 100 <= c) + 1;
+  // 등급은 화면에 보이는 백분위로 정함 (수능 비율 4·7·12·17·20·17·12·7·4%): 96 이상 1등급 … 4 미만 9등급. 소수 첫째 자리 반올림 값 기준이라 표시와 어긋나지 않음
+  const GRADE_CUTS = [96, 89, 77, 60, 40, 23, 11, 4];
+  const gradeOf = (pct) => { const p = Math.round(pct * 10) / 10, i = GRADE_CUTS.findIndex((c) => p >= c); return i < 0 ? 9 : i + 1; };
 
   function analyze(cfg, students, manual, campOf, selOf) {
     const rows = Object.entries(students).map(([name, st]) => ({ name, res: scoreStudent(cfg, { ...st, name, camp: own(campOf, name) ? campOf[name] : undefined, sel: own(selOf, name) ? selOf[name] : undefined }, manual) }));
@@ -106,7 +107,7 @@
         const o = r.res.subjects[s.id];
         o.std = sd ? 100 + (20 * (o.score - mean)) / sd : 100; // 표준점수: 평균 100, 표준편차 20
         o.pct = pctile(sc, o.score);
-        o.grade = gradeOf(sc, o.score);
+        o.grade = gradeOf(o.pct);
         o.rank = 1 + sc.filter((x) => x > o.score).length; // 영역 내 순위
       }
       const qs = (stats.questions[s.id] = {});
@@ -152,6 +153,6 @@
     return dropped;
   }
 
-  const Core = { mergeInto, grade, detectCamp, scope, scoreStudent, analyze, normShort, normMulti, blank };
+  const Core = { GRADE_CUTS, mergeInto, grade, detectCamp, scope, scoreStudent, analyze, normShort, normMulti, blank };
   if (typeof module !== 'undefined') module.exports = Core; else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

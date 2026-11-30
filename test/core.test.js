@@ -103,6 +103,14 @@ const pick = sc({ art: { 1: '5' }, game: { 1: '4' } }, 'game');
 assert.deepEqual([pick.sel, pick.total, pick.flags.length], ['game', pick.subjects.history.score + pick.subjects.game.score, 0]);
 assert.equal(sc({ art: { 1: '5' } }, 'none').total, one.subjects.history.score);
 assert.equal(sc({ art: { 1: '5' } }, 'history').sel, 'art'); // 선택과목이 아닌 값은 무시하고 자동
+// 등급은 표시되는 백분위와 일치: 18명 중 1등 = 백분위 97.2 → 1등급 (예전에는 상위 5.6%라 2등급으로 나왔음)
+const many = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`학생${i}`, { answers: { history: Object.fromEntries(Array.from({ length: 30 }, (_, k) => [k + 1, k < 17 - i ? '2' : '5'])) } }]));
+const c2 = structuredClone(cfg); c2.subjects.find((s) => s.id === 'history').questions.forEach((q) => Object.assign(q, { type: 'mc', ans: '1', pts: 1 }));
+const mg = C.analyze(c2, Object.fromEntries(Object.entries(many).map(([k, v]) => [k, { answers: { history: Object.fromEntries(Object.entries(v.answers.history).map(([n, a]) => [n, a === '2' ? '1' : a])) } }])), {});
+const top = mg.rows.find((r) => r.name === '학생0').res.subjects.history;
+assert.deepEqual([top.rank, Math.round(top.pct * 10) / 10, top.grade], [1, 97.2, 1]);
+for (const r of mg.rows) { const o = r.res.subjects.history; const want = o.pct >= 95.95 ? 1 : o.pct >= 88.95 ? 2 : null; if (want) assert.equal(o.grade, want); }
+assert.deepEqual([C.GRADE_CUTS[0], C.GRADE_CUTS.length], [96, 8]);
 console.log('ok');
 
 // 기본 설정 점검: 서술 외에는 정답이 모두 있고 형식이 맞아야 함
