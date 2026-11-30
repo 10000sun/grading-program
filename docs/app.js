@@ -249,7 +249,7 @@ function subjectReport(st) {
   const grades = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((g) => `<span class="g g${g}">${g}등급 ${takers.filter((r) => r.res.subjects[s.id].grade === g).length}명</span>`).join(' ');
   const rows = takers.map((r) => { const o = r.res.subjects[s.id]; return `<tr><td class="rk${o.rank <= 3 ? o.rank : ''}">${o.rank}</td><td class="l">${esc(r.name)}</td>${s.camps ? `<td>${r.res.camp || '-'}</td>` : ''}<td><b>${o.score}</b> / ${o.max}</td><td>${f1(o.std)}</td><td>${f1(o.pct)}</td><td>${chip(o.grade)}</td><td class="bad">${o.pending ? `미채점 ${o.pending}` : ''}</td></tr>`; }).join('');
   return `<h3 class="sec">영역별 성적 <select id="subjSel">${S.config.subjects.map((x) => `<option value="${x.id}" ${x.id === s.id ? 'selected' : ''}>${x.name}${x.group === 'select' ? ' (선택)' : ''}</option>`).join('')}</select></h3>
-<p class="mut sum" ${sv(s)}>응시 <b>${v.n}</b>명 · 평균 <b>${f1(v.mean)}</b> · 표준편차 <b>${f1(v.sd)}</b> · 최고 <b>${v.max}</b> · 최저 <b>${v.min}</b><br>${grades}</p>
+<p class="mut sum" ${sv(s)}>응시 <b>${v.n}</b>명 · 평균 <b>${f1(v.mean)}</b> · 표준편차 <b>${f1(v.sd)}</b> · 최고 <b>${v.max}</b> · 최저 <b>${v.min}</b><br>${grades}<br><small>등급 기준(백분위): ${Core.GRADE_CUTS.map((c, i) => `${i + 1}등급 ${c} 이상`).join(' · ')} · 9등급 ${Core.GRADE_CUTS.at(-1)} 미만</small></p>
 ${takers.length ? `<table class="ct" ${sv(s)}><tr><th>순위</th><th>이름</th>${s.camps ? '<th>캠프</th>' : ''}<th>원점수</th><th>표준점수</th><th>백분위</th><th>등급</th><th>비고</th></tr>${rows}</table>` : '<p class="mut">이 영역 응시자가 없습니다.</p>'}`;
 }
 

@@ -30,6 +30,7 @@
   const sheetName = (wb, n) => { let s = String(n).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || '시트', k = 2; while (wb.getWorksheet(s)) s = `${s.slice(0, 28)}_${k++}`; return s; };
   const n1 = (x) => Math.round(x * 10) / 10;
 
+  const GRADE_CUTS = [96, 89, 77, 60, 40, 23, 11, 4]; // core.js와 같은 기준
   function buildReport(ExcelJS, { cfg, st, TYPES, date }) {
     const wb = new ExcelJS.Workbook();
     wb.creator = '에바 수능 채점기'; wb.created = new Date();
@@ -56,7 +57,9 @@
       for (let g = 1; g <= 9; g++) { const c = gradeCount(s, g); put(ws, r, g + 7, c, c ? { bg: GRADE[g][0], fg: GRADE[g][1], bold: true } : { bg: z, fg: 'FFAAAAAA' }); }
       r++;
     });
-    r++;
+    ws.mergeCells(r, 1, r, 16);
+    put(ws, r, 1, `등급 기준(백분위): ${GRADE_CUTS.map((c, i) => `${i + 1}등급 ${c} 이상`).join(' · ')} · 9등급 ${GRADE_CUTS[7]} 미만`, { align: 'left', italic: true, fg: 'FF555555', border: false });
+    r += 2;
     band(ws, r++, 1, 3, '캠프별 총점 평균', INK, 12);
     ['캠프', '인원', '평균'].forEach((h, i) => put(ws, r, i + 1, h, { bg: INK, fg: WHITE, bold: true }));
     r++;
