@@ -8,7 +8,7 @@
     questions: [...types].map((t, i) => ({ n: i + 1, type: T[t], pts: pts[i], ans: ans[i] })),
   });
   const history = rep(2, 30); history[8] = 3; history[22] = 3; // 표시 없는 문항은 2점으로 가정 (정답 화면에서 수정 가능)
-  root.DEFAULT_CONFIG = {
+  const defaults = {
     version: 2,
     subjects: [
       mk('history', '역사', ['에바스역사'], 'common', 'm'.repeat(24) + 's' + 'e' + 's' + 'sss', history,
@@ -37,4 +37,6 @@
         ['5', '4', '3', '2', '4', '4', '4', '2', '1', '3', '5', '생일이 같은 3명의 생일 축전팬아트라서', '사전 윤서', '여백경매장', '재팡']),
     ],
   };
+  defaults.subjects.find((s) => s.id === 'camp').questions[20].free = true; // 캠프 21번: 전원 정답 처리
+  root.DEFAULT_CONFIG = defaults;
 })(typeof window !== 'undefined' ? window : globalThis);

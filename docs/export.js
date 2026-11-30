@@ -68,8 +68,8 @@
 
     // ---------- 성적표 (전체, 영역별 묶음) ----------
     ws = wb.addWorksheet('성적표', { views: [{ state: 'frozen', xSplit: 3, ySplit: 2 }] });
-    const last = 3 + shown.length * 4 + 3;
-    ws.columns = [{ width: 6 }, { width: 14 }, { width: 8 }, ...shown.flatMap(() => [{ width: 8 }, { width: 8 }, { width: 8 }, { width: 6 }]), { width: 9 }, { width: 9 }, { width: 30 }];
+    const last = 3 + shown.length * 4 + 4;
+    ws.columns = [{ width: 6 }, { width: 14 }, { width: 8 }, ...shown.flatMap(() => [{ width: 8 }, { width: 8 }, { width: 8 }, { width: 6 }]), { width: 16 }, { width: 9 }, { width: 9 }, { width: 30 }];
     ['순위', '이름', '캠프'].forEach((h, i) => { ws.mergeCells(1, i + 1, 2, i + 1); put(ws, 1, i + 1, h, { bg: INK, fg: WHITE, bold: true }); put(ws, 2, i + 1, null, { bg: INK }); });
     shown.forEach((s, k) => {
       const c0 = 4 + k * 4, col = colorOf(s);
@@ -77,7 +77,7 @@
       put(ws, 1, c0, s.group === 'select' ? `${s.name} (선택)` : s.name, { bg: col, fg: WHITE, bold: true, size: 11, left: col });
       ['원점수', '표준점수', '백분위', '등급'].forEach((h, i) => put(ws, 2, c0 + i, h, { bg: tint(col, 0.25), fg: INK, bold: true, left: i === 0 ? col : undefined }));
     });
-    [['총점', last - 2], ['총점 백분위', last - 1], ['비고', last]].forEach(([h, c]) => { ws.mergeCells(1, c, 2, c); put(ws, 1, c, h, { bg: INK, fg: WHITE, bold: true }); put(ws, 2, c, null, { bg: INK }); });
+    [['선택 반영', last - 3], ['총점', last - 2], ['총점 백분위', last - 1], ['비고', last]].forEach(([h, c]) => { ws.mergeCells(1, c, 2, c); put(ws, 1, c, h, { bg: INK, fg: WHITE, bold: true }); put(ws, 2, c, null, { bg: INK }); });
     ws.getRow(1).height = 24; ws.getRow(2).height = 20;
     ranked.forEach((row, k) => {
       const rr = k + 3, z = k % 2 ? ZEBRA : WHITE, x = row.res;
@@ -92,6 +92,7 @@
         put(ws, rr, c0 + 2, n1(o.pct), { bg: z, fmt: '0.0' });
         put(ws, rr, c0 + 3, o.grade, { bg: GRADE[o.grade][0], fg: GRADE[o.grade][1], bold: true });
       });
+      put(ws, rr, last - 3, x.sel ? subs.find((s) => s.id === x.sel)?.name || '' : '-', { bg: z });
       put(ws, rr, last - 2, x.total, { bg: tint(PAL[0], 0.85), bold: true, size: 11, });
       put(ws, rr, last - 1, x.pct == null ? '-' : n1(x.pct), { bg: z, fmt: '0.0' });
       const note = [x.pending ? `미채점 ${x.pending}문항` : '', ...x.flags].filter(Boolean).join(' / ');
@@ -114,7 +115,7 @@
       put(ws, 3, 1, [1, 2, 3, 4, 5, 6, 7, 8, 9].map((g) => `${g}등급 ${gradeCount(s, g)}명`).join('  ·  '), { align: 'left', bg: tint(col, 0.93), border: false });
       const head = ['순위', '이름', ...(s.camps ? ['캠프'] : []), '원점수', '표준점수', '백분위', '등급', '미채점'];
       head.forEach((h, i) => put(ws, 5, i + 1, h, { bg: col, fg: WHITE, bold: true }));
-      qs.forEach((q, i) => put(ws, 5, fixed + 1 + i, `${q.n}번\n(${q.pts})`, { bg: tint(col, 0.25), fg: INK, bold: true, wrap: true, size: 9 }));
+      qs.forEach((q, i) => put(ws, 5, fixed + 1 + i, `${q.n}번${q.free ? '★' : ''}\n(${q.pts})`, { bg: tint(col, 0.25), fg: INK, bold: true, wrap: true, size: 9 }));
       ws.getRow(5).height = 30;
       list.forEach((row, k) => {
         const rr = 6 + k, o = row.res.subjects[s.id], z = k % 2 ? ZEBRA : WHITE;
@@ -161,7 +162,7 @@
         put(ws, q, 2, qq.n, { bg: z });
         put(ws, q, 3, TYPES[qq.type] || qq.type, { bg: z });
         put(ws, q, 4, qq.pts, { bg: z });
-        put(ws, q, 5, qq.ans || '', { bg: z, align: 'left', wrap: true });
+        put(ws, q, 5, qq.free ? '★ 전원 정답 처리' : qq.ans || '', { bg: z, align: 'left', wrap: true });
         put(ws, q, 6, x.att, { bg: z });
         const t = x.att ? rate((1 - x.wrongRate) * 100) : null;
         put(ws, q, 7, x.att ? n1((1 - x.wrongRate) * 100) : '', t ? { bg: t[0], fg: t[1], bold: true, fmt: '0.0' } : { bg: z });

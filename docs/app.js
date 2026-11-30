@@ -15,7 +15,7 @@ const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
 let S = load(), tab = 'setup', log = [], sel = '', qSubj = 'history', qSort = false, showStd = false, rSubj = 'history';
 function load() {
   try { const j = JSON.parse(localStorage.getItem(KEY)); if (j?.config) { if (j.config.version !== DEFAULT_CONFIG.version) j.config = structuredClone(DEFAULT_CONFIG); return j; } } catch {}
-  return { config: structuredClone(DEFAULT_CONFIG), students: {}, manual: {}, alias: {}, campOf: {} };
+  return { config: structuredClone(DEFAULT_CONFIG), students: {}, manual: {}, alias: {}, campOf: {}, selOf: {} };
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
@@ -41,7 +41,7 @@ async function sync(force) {
       j.config = structuredClone(DEFAULT_CONFIG);
       api('op', { type: 'setConfig', config: j.config }).then((r) => (S.ver = r.v)).catch(() => {});
     }
-    Object.assign(S, { config: j.config, students: j.students, manual: j.manual, alias: j.alias || {}, campOf: j.campOf || {}, ver: j.ver });
+    Object.assign(S, { config: j.config, students: j.students, manual: j.manual, alias: j.alias || {}, campOf: j.campOf || {}, selOf: j.selOf || {}, ver: j.ver });
     save(); if (tab !== 'setup') render(); // 정답 세팅 탭은 펼침 상태를 지키려고 다시 그리지 않음
   } catch { online = false; }
   netBadge();
@@ -58,7 +58,7 @@ async function op(body) {
 }
 const subj = (id) => S.config.subjects.find((s) => s.id === id);
 const download = (name, blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); };
-const stats = () => Core.analyze(S.config, S.students, S.manual, S.campOf);
+const stats = () => Core.analyze(S.config, S.students, S.manual, S.campOf, S.selOf);
 
 // ---------- 탭 ----------
 const TABS = [['setup', '1. 정답 세팅'], ['import', '2. 답안 업로드'], ['manual', '3. 수동 채점'], ['report', '4. 성적표'], ['items', '5. 문항 분석'], ['admin', '6. 응시자 관리']];
@@ -82,8 +82,8 @@ document.addEventListener('change', (e) => {
   const d = e.target.dataset;
   if (d.f) { // 정답 세팅 입력
     const q = subj(d.s).questions[d.n - 1];
-    q[d.f] = d.f === 'pts' ? Math.min(Math.max(Number(e.target.value) || 0, 0), 100) : e.target.value;
-    op({ type: 'setQ', subject: d.s, n: Number(d.n), field: d.f, value: q[d.f] }); if (d.f === 'type') render();
+    q[d.f] = d.f === 'pts' ? Math.min(Math.max(Number(e.target.value) || 0, 0), 100) : d.f === 'free' ? e.target.checked : e.target.value;
+    op({ type: 'setQ', subject: d.s, n: Number(d.n), field: d.f, value: q[d.f] }); if (d.f === 'type' || d.f === 'free') render();
   } else if (d.mp) { // 수동 점수
     const [s, n, name] = JSON.parse(d.mp);
     const m = ((S.manual[name] ||= {})[s] ||= {});
@@ -91,6 +91,10 @@ document.addEventListener('change', (e) => {
     if (v == null) delete m[n]; else m[n] = v;
     e.target.value = v ?? '';
     op({ type: 'setManual', name, subject: s, n, pts: v });
+  } else if (d.sel !== undefined) { // 관리 탭: 선택과목 수동 지정
+    const v = e.target.value;
+    if (v) (S.selOf ||= {})[d.sel] = v; else delete S.selOf?.[d.sel];
+    op({ type: 'setSel', name: d.sel, subject: v || null }); render();
   } else if (d.camp !== undefined) { // 관리 탭: 캠프 수동 지정
     const v = e.target.value;
     if (v) (S.campOf ||= {})[d.camp] = v; else delete S.campOf?.[d.camp];
@@ -111,7 +115,7 @@ document.addEventListener('change', (e) => {
 const guide = (h, s) => `<div class="guide"><b>${h}</b> ${s}</div>`;
 function setup() {
   const body = S.config.subjects.map((s) => {
-    const missing = s.questions.filter((q) => q.type !== 'essay' && !q.ans).length;
+    const missing = s.questions.filter((q) => q.type !== 'essay' && !q.ans && !q.free).length;
     const rows = s.questions.map((q) => {
       const g = s.camps ? (q.n >= s.common[0] ? '공통' : Object.entries(s.camps).find(([, [a, b]]) => q.n >= a && q.n <= b)?.[0] || '') : '';
       return `<tr><td>${q.n}</td><td class="mut">${g}</td>
@@ -120,17 +124,18 @@ function setup() {
 <td class="l"><input class="a" value="${esc(q.ans)}" ${q.type === 'essay' ? 'disabled placeholder="수동 채점"' : ''} data-s="${s.id}" data-n="${q.n}" data-f="ans"
  placeholder="${{ mc: '예) 3', multi: '예) 1,3', short: '예) 정답,다른표기' }[q.type] || ''}">
 ${q.type === 'short' ? `<br><input class="a" value="${esc(q.half)}" data-s="${s.id}" data-n="${q.n}" data-f="half" placeholder="반만 인정할 표기 (쉼표로 구분)">
-<br><input class="a" value="${esc(q.wrong)}" data-s="${s.id}" data-n="${q.n}" data-f="wrong" placeholder="오답으로 확정한 표기 (검토 목록에서 숨김)">` : ''}</td></tr>`;
+<br><input class="a" value="${esc(q.wrong)}" data-s="${s.id}" data-n="${q.n}" data-f="wrong" placeholder="오답으로 확정한 표기 (검토 목록에서 숨김)">` : ''}</td>
+<td><input type="checkbox" data-s="${s.id}" data-n="${q.n}" data-f="free" ${q.free ? 'checked' : ''} aria-label="${q.n}번 전원 정답 처리"></td></tr>`;
     }).join('');
     return `<details class="sj" ${sv(s)} data-k="s-${s.id}"><summary>${dot(s)}${s.name} <span class="mut">${s.group === 'common' ? '공통' : '선택'} · ${s.questions.length}문항</span>
  ${missing ? `<span class="badge bad">정답 ${missing}개 비어 있음</span>` : '<span class="badge ok">✓ 입력 완료</span>'}</summary>
-<table><tr><th>번호</th><th>구분</th><th>유형</th><th>배점</th><th>정답</th></tr>${rows}</table></details>`;
+<table><tr><th>번호</th><th>구분</th><th>유형</th><th>배점</th><th>정답</th><th title="체크하면 응시한 모든 사람을 정답 처리">전원 정답</th></tr>${rows}</table></details>`;
   }).join('');
   return guide('① 정답을 입력하세요.', '영역을 눌러 펼친 뒤 정답칸에 적습니다. 자동 저장됩니다.')
     + `<details class="help" data-k="h-setup"><summary>입력 방법 보기</summary><ul>
 <li>객관식: <code>3</code> (숫자 1~5)</li><li>복수선택: <code>1,3</code> (순서 상관없음)</li>
 <li>단답: <code>정답,다른표기</code> (쉼표로 인정 답 여러 개) · 두 칸짜리 답은 <code>철수 영희</code>처럼 공백으로</li>
-<li>③ 수동 채점 탭의 단답 오답 검토: "정답 인정", "반만 인정"(배점의 절반), "오답 처리" 중 하나를 누르면 검토가 끝나 다시 뜨지 않습니다. 단답 문항 아래 칸에서 직접 고칠 수도 있습니다</li><li>서술(수동): 정답 없이 ③ 수동 채점 탭에서 점수를 직접 줍니다</li></ul></details>
+<li>③ 수동 채점 탭의 단답 오답 검토: "정답 인정", "반만 인정"(배점의 절반), "오답 처리" 중 하나를 누르면 검토가 끝나 다시 뜨지 않습니다. 단답 문항 아래 칸에서 직접 고칠 수도 있습니다</li><li>전원 정답: 문항 오른쪽 칸을 체크하면 그 영역을 응시한 모든 사람이 해당 문항을 정답(만점) 처리합니다. 문항 분석 탭에서도 바꿀 수 있고, 체크를 풀면 바로 원래대로 돌아갑니다</li><li>서술(수동): 정답 없이 ③ 수동 채점 탭에서 점수를 직접 줍니다</li></ul></details>
 ${body}<p><button data-act="cfgSave">정답 파일로 저장</button> <label class="btn">정답 파일 불러오기 <input type="file" id="cfgfile" accept=".json" hidden></label> <button data-act="cfgReset">정답을 기본값으로 되돌리기</button></p>`;
 }
 
@@ -198,6 +203,7 @@ function manual() {
   const refBox = (q) => `<div class="ref"><b>모범답안</b> <span style="white-space:pre-wrap">${esc(refText(q)) || '-'}</span>${q.half ? `<br><span class="mut">반만 인정: ${esc(String(q.half).split(',').join(' / '))}</span>` : ''}</div>`;
   const refShort = (q) => { const t = refText(q).replace(/\s+/g, ' '); return `<span class="ref-inline">모범답안: ${esc(t.length > 40 ? t.slice(0, 40) + '…' : t) || '-'}</span>`; };
   for (const s of S.config.subjects) for (const q of s.questions) {
+    if (q.free) continue; // 전원 정답 처리한 문항은 검토할 필요 없음
     if (q.type === 'essay') {
       const rows = st.rows.map((r) => ({ r, d: r.res.subjects[s.id].detail[q.n] })).filter((x) => x.d && !Core.blank(x.d.raw));
       if (rows.length) out.push(`<details class="sj" ${sv(s)} data-k="m-${s.id}-${q.n}"><summary>${dot(s)}${s.name} ${q.n}번 (서술, ${q.pts}점) <span class="mut">${rows.filter((x) => x.d.pending).length}건 미채점</span> ${refShort(q)}</summary>
@@ -219,15 +225,15 @@ function report() {
   const st = stats(), common = S.config.subjects.filter((s) => s.group === 'common');
   const sels = S.config.subjects.filter((s) => s.group === 'select' && st.subjects[s.id].n > 0);
   const cols = showStd ? 4 : 1, rs = showStd ? 2 : 1;
-  const head = `<tr><th rowspan="${rs}">이름</th><th rowspan="${rs}">캠프</th>${common.map((s) => `<th class="sh gl" colspan="${cols}" ${sv(s)}>${s.name}</th>`).join('')}${sels.map((s) => `<th class="sh gl" rowspan="${rs}" ${sv(s)}>${s.name}<br><small>선택</small></th>`).join('')}<th rowspan="${rs}">총점</th><th rowspan="${rs}">순위</th><th rowspan="${rs}">백분위</th><th rowspan="${rs}">비고</th></tr>`
+  const head = `<tr><th rowspan="${rs}">이름</th><th rowspan="${rs}">캠프</th>${common.map((s) => `<th class="sh gl" colspan="${cols}" ${sv(s)}>${s.name}</th>`).join('')}${sels.map((s) => `<th class="sh gl" rowspan="${rs}" ${sv(s)}>${s.name}<br><small>선택</small></th>`).join('')}<th rowspan="${rs}">선택 반영</th><th rowspan="${rs}">총점</th><th rowspan="${rs}">순위</th><th rowspan="${rs}">백분위</th><th rowspan="${rs}">비고</th></tr>`
     + (showStd ? `<tr>${common.map((s) => `<th class="gl" ${sv(s)}>원점수</th><th>표준</th><th>백분위</th><th>등급</th>`).join('')}</tr>` : '');
   const rows = [...st.rows].sort((a, b) => (a.res.rank ?? 1e9) - (b.res.rank ?? 1e9)).map((r) => `<tr><td class="l">${esc(r.name)}</td><td>${r.res.camp || '-'}</td>
 ${common.map((s) => { const o = r.res.subjects[s.id]; return !o.taken ? `<td colspan="${cols}" class="mut gl" ${sv(s)}>미응시</td>` : showStd ? `<td class="gl" ${sv(s)}>${o.score}</td><td>${f1(o.std)}</td><td>${f1(o.pct)}</td><td>${chip(o.grade)}</td>` : `<td class="gl" ${sv(s)}>${o.score}</td>`; }).join('')}
-${sels.map((s) => `<td class="gl" ${sv(s)}>${r.res.subjects[s.id].taken ? r.res.subjects[s.id].score : ''}</td>`).join('')}
-<td class="tot"><b>${r.res.total}</b></td><td class="rk${r.res.rank <= 3 ? r.res.rank : ''}">${r.res.rank ?? '-'}</td><td>${r.res.pct == null ? '-' : f1(r.res.pct)}</td>
+${sels.map((s) => `<td class="gl ${r.res.sel === s.id ? 'cnt' : 'dim'}" ${sv(s)}>${r.res.subjects[s.id].taken ? r.res.subjects[s.id].score : ''}</td>`).join('')}
+<td>${r.res.sel ? `<b>${esc(subj(r.res.sel)?.name)}</b>` : '<span class="mut">-</span>'}</td><td class="tot"><b>${r.res.total}</b></td><td class="rk${r.res.rank <= 3 ? r.res.rank : ''}">${r.res.rank ?? '-'}</td><td>${r.res.pct == null ? '-' : f1(r.res.pct)}</td>
 <td class="bad">${r.res.pending ? `미채점 ${r.res.pending}` : ''} ${esc(r.res.flags.join(' / '))}</td></tr>`).join('');
   const who = sel && st.rows.find((r) => r.name === sel);
-  return guide('④ 채점 결과입니다.', '총점 = 공통 3영역 합. 아래에서 이름을 고르면 문항별 정오표가 나옵니다.')
+  return guide('④ 채점 결과입니다.', '총점 = 공통 3영역 + 선택과목 1개(회색 점수는 반영 안 됨). 아래에서 이름을 고르면 문항별 정오표가 나옵니다.')
     + `<p><button data-act="exportXlsx">엑셀로 내보내기</button> <label><input type="checkbox" id="showStd" ${showStd ? 'checked' : ''}> 표준점수·백분위·등급도 보기</label></p>
 <table>${head}${rows}</table>
 ${subjectReport(st)}
@@ -256,13 +262,13 @@ function items() {
   const hist = Object.entries(bins).sort((a, b) => a[0] - b[0]).map(([b, c]) => `<tr><td>${b}~${+b + 9}</td><td class="l"><span class="bar" style="width:${c * 12}px"></span> ${c}</td></tr>`).join('');
   let qs = s.questions.map((q) => ({ q, v: st.questions[s.id][q.n] }));
   if (qSort) qs.sort((a, b) => b.v.wrongRate - a.v.wrongRate);
-  const rows = qs.map(({ q, v }) => `<tr><td>${q.n}</td><td>${TYPES[q.type]}</td><td>${q.pts}</td><td class="wrap">${esc(q.ans)}</td><td>${v.att}</td><td class="${v.att ? heat((1 - v.wrongRate) * 100) : ''}">${f1((1 - v.wrongRate) * 100)}%</td><td class="${v.att ? heat((1 - v.wrongRate) * 100) : ''}">${f1(v.wrongRate * 100)}%</td>
-<td class="l">${Object.entries(v.dist).sort((a, b) => b[1].count - a[1].count).slice(0, 6).map(([k, d]) => `${q.type === 'short' || q.type === 'essay' ? esc(d.raw || k) : esc(k)}:${d.count}`).join(' · ')}</td></tr>`).join('');
+  const rows = qs.map(({ q, v }) => `<tr><td>${q.n}</td><td>${TYPES[q.type]}</td><td>${q.pts}</td><td class="wrap">${q.free ? '<span class="badge">전원 정답</span> ' : ''}${esc(q.ans)}</td><td>${v.att}</td><td class="${v.att ? heat((1 - v.wrongRate) * 100) : ''}">${f1((1 - v.wrongRate) * 100)}%</td><td class="${v.att ? heat((1 - v.wrongRate) * 100) : ''}">${f1(v.wrongRate * 100)}%</td>
+<td class="l">${Object.entries(v.dist).sort((a, b) => b[1].count - a[1].count).slice(0, 6).map(([k, d]) => `${q.type === 'short' || q.type === 'essay' ? esc(d.raw || k) : esc(k)}:${d.count}`).join(' · ')}</td><td><input type="checkbox" data-s="${s.id}" data-n="${q.n}" data-f="free" ${q.free ? 'checked' : ''} aria-label="${q.n}번 전원 정답 처리"></td></tr>`).join('');
   return guide('⑤ 문항·영역 통계입니다.', '정답률 80% 이상은 초록, 50% 미만은 빨강으로 칠해집니다. 응답 분포는 "선택지:인원"입니다.')
     + `<p><button data-act="exportXlsx">엑셀로 내보내기</button></p>
 <h3 class="sec">문항별 분석 <select id="qSubj">${S.config.subjects.map((x) => `<option value="${x.id}" ${x.id === qSubj ? 'selected' : ''}>${x.name}</option>`).join('')}</select>
 <button data-act="sort">${qSort ? '번호순으로' : '오답률순으로'}</button></h3>
-<table class="ct" ${sv(s)}><tr><th>번호</th><th>유형</th><th>배점</th><th>정답</th><th>응시</th><th>정답률</th><th>오답률</th><th>응답 분포</th></tr>${rows}</table>
+<table class="ct" ${sv(s)}><tr><th>번호</th><th>유형</th><th>배점</th><th>정답</th><th>응시</th><th>정답률</th><th>오답률</th><th>응답 분포</th><th>전원 정답</th></tr>${rows}</table>
 <h3 class="sec">영역별 통계</h3><table><tr><th>영역</th><th>응시</th><th>평균</th><th>표준편차</th><th>최고</th><th>최저</th></tr>${ss}</table>
 <h3 class="sec">캠프별 총점 평균</h3><table><tr><th>캠프</th><th>인원</th><th>평균</th></tr>${camps}</table>
 <h3 class="sec">총점 분포</h3><table>${hist}</table>`;
@@ -288,12 +294,18 @@ function admin() {
     const ans = S.students[r.name]?.answers?.[campS.id] || {}, cur = S.campOf?.[r.name] || ''; // 캠프 영역을 안 풀었어도 지정 가능
     return `<select data-camp="${esc(r.name)}"><option value="">자동 (${Core.detectCamp(campS, ans).camp || '판별 불가'})</option>${Object.keys(campS.camps).map((c) => `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select>${cur ? ' <span class="badge">수동</span>' : ''}`;
   };
-  const rows = [...st.rows].sort((a, b) => a.name.localeCompare(b.name, 'ko')).map((r) => `<tr data-n="${esc(r.name)}"><td class="l">${esc(r.name)}</td><td>${campCell(r)}</td>
+  const selSubs = S.config.subjects.filter((s) => s.group === 'select');
+  const selCell = (r) => { // 선택과목 반영: 자동(1개만 응시하면 그 과목) / 직접 지정 / 반영 안 함
+    const cur = S.selOf?.[r.name] || '', t = r.res.selTaken;
+    const auto = t.length === 1 ? subj(t[0]).name : t.length ? '복수 제출 → 0점' : '응시 없음';
+    return `<select data-sel="${esc(r.name)}"><option value="">자동 (${auto})</option>${selSubs.map((s) => `<option value="${s.id}" ${s.id === cur ? 'selected' : ''}>${s.name}</option>`).join('')}<option value="none" ${cur === 'none' ? 'selected' : ''}>반영 안 함 (0점)</option></select>${cur ? ' <span class="badge">수동</span>' : ''}`;
+  };
+  const rows = [...st.rows].sort((a, b) => a.name.localeCompare(b.name, 'ko')).map((r) => `<tr data-n="${esc(r.name)}"><td class="l">${esc(r.name)}</td><td>${campCell(r)}</td><td>${selCell(r)}</td>
 ${cols.map((s) => `<td>${r.res.subjects[s.id].taken ? '✓' : ''}</td>`).join('')}
 <td class="bad l">${keys[dupKey(r.name)] > 1 ? '<span class="badge">같은 사람?</span> ' : ''}${esc(r.res.flags.join(' / '))}</td>
 <td><button data-act="del" data-name="${esc(r.name)}">삭제</button></td></tr>`).join('');
   const als = Object.entries(S.alias || {});
-  return guide('⑥ 응시자 이름을 관리하세요.', '같은 사람이 이름을 여러 개로 냈다면 아래 칸에 `틀린이름=대표이름` 으로 적어 합칩니다. 캠프는 표에서 직접 고칠 수 있습니다.')
+  return guide('⑥ 응시자 이름을 관리하세요.', '같은 사람이 이름을 여러 개로 냈다면 아래 칸에 `틀린이름=대표이름` 으로 적어 합칩니다. 캠프와 선택과목은 표에서 직접 고칠 수 있습니다.')
     + `<h3 class="sec">이름 병합</h3>
 <textarea id="mergeText" rows="4" cols="40" placeholder="한 줄에 하나씩&#10;빡통=김빡통&#10;김봉팔님=김봉팔"></textarea><br>
 <button data-act="merge">병합</button>
@@ -303,7 +315,7 @@ ${cols.map((s) => `<td>${r.res.subjects[s.id].taken ? '✓' : ''}</td>`).join(''
 ${als.length ? `<p class="mut">병합해 둔 이름: ${als.map(([k, v]) => `${esc(k)} → ${esc(v)}`).join(' · ')}</p>` : ''}
 <h3>총 응시자 ${st.rows.length}명</h3>
 <p><input id="adminQ" placeholder="이름 검색"></p>
-<table id="adminTable"><tr><th>이름</th><th>캠프</th>${cols.map((s) => `<th class="sh" ${sv(s)}>${s.name}</th>`).join('')}<th>비고</th><th></th></tr>${rows}</table>`;
+<table id="adminTable"><tr><th>이름</th><th>캠프</th><th>선택과목</th>${cols.map((s) => `<th class="sh" ${sv(s)}>${s.name}</th>`).join('')}<th>비고</th><th></th></tr>${rows}</table>`;
 }
 document.addEventListener('input', (e) => {
   if (e.target.id !== 'adminQ') return;
@@ -314,8 +326,8 @@ document.addEventListener('input', (e) => {
 const ACT = {
   cfgReset: async () => { if (!confirm('모든 문항의 정답·유형·배점과 인정/반만/오답 처리 내용을 기본값으로 되돌립니다. 계속할까요?')) return; S.config = structuredClone(DEFAULT_CONFIG); await op({ type: 'setConfig', config: S.config }); render(); },
   cfgSave: () => download('정답설정.json', new Blob([JSON.stringify(S.config, null, 1)], { type: 'application/json' })),
-  del: (d) => { if (!confirm(`${d.name} 응시자의 답안을 모두 삭제할까요?`)) return; delete S.students[d.name]; delete S.manual[d.name]; delete S.campOf?.[d.name]; op({ type: 'delStudent', name: d.name }); render(); },
-  clearAll: () => { if (prompt('응시자 데이터를 모두 삭제합니다. 되돌릴 수 없습니다.\n계속하려면 "삭제"라고 입력하세요.') === '삭제') { S.students = {}; S.manual = {}; S.alias = {}; S.campOf = {}; op({ type: 'clearAll' }); render(); } },
+  del: (d) => { if (!confirm(`${d.name} 응시자의 답안을 모두 삭제할까요?`)) return; delete S.students[d.name]; delete S.manual[d.name]; delete S.campOf?.[d.name]; delete S.selOf?.[d.name]; op({ type: 'delStudent', name: d.name }); render(); },
+  clearAll: () => { if (prompt('응시자 데이터를 모두 삭제합니다. 되돌릴 수 없습니다.\n계속하려면 "삭제"라고 입력하세요.') === '삭제') { S.students = {}; S.manual = {}; S.alias = {}; S.campOf = {}; S.selOf = {}; op({ type: 'clearAll' }); render(); } },
   merge: async () => {
     const pairs = [];
     for (const line of $('#mergeText').value.split('\n')) {

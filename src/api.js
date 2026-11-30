@@ -10,6 +10,7 @@ const init = (db) => (ready ||= db.batch([
   db.prepare('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)'),
   db.prepare('CREATE TABLE IF NOT EXISTS answers (name TEXT, subject TEXT, data TEXT, PRIMARY KEY (name, subject))'),
   db.prepare('CREATE TABLE IF NOT EXISTS alias (src TEXT PRIMARY KEY, dst TEXT)'),
+  db.prepare('CREATE TABLE IF NOT EXISTS sel_of (name TEXT PRIMARY KEY, subject TEXT)'),
   db.prepare('CREATE TABLE IF NOT EXISTS camp_of (name TEXT PRIMARY KEY, camp TEXT)'),
   db.prepare('CREATE TABLE IF NOT EXISTS manual (name TEXT, subject TEXT, q INTEGER, pts REAL, PRIMARY KEY (name, subject, q))'),
 ]).catch((e) => { ready = null; throw e; }));
@@ -18,21 +19,24 @@ const ver = async (db) => Number((await db.prepare("SELECT v FROM meta WHERE k='
 const bump = (db) => db.prepare("INSERT INTO meta (k, v) VALUES ('ver', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
 
 async function state(db) {
-  const [cfg, ans, man, als, cmp, v] = await Promise.all([
+  const [cfg, ans, man, als, cmp, sels, v] = await Promise.all([
     db.prepare("SELECT v FROM meta WHERE k='config'").first('v'),
     db.prepare('SELECT name, subject, data FROM answers').all(),
     db.prepare('SELECT name, subject, q, pts FROM manual').all(),
     db.prepare('SELECT src, dst FROM alias').all(),
     db.prepare('SELECT name, camp FROM camp_of').all(),
+    db.prepare('SELECT name, subject FROM sel_of').all(),
     ver(db),
   ]);
   const students = {}, manual = {}, alias = {};
   for (const r of als.results) alias[r.src] = r.dst;
   const campOf = {};
   for (const r of cmp.results) campOf[r.name] = r.camp;
+  const selOf = {};
+  for (const r of sels.results) selOf[r.name] = r.subject;
   for (const r of ans.results) ((students[r.name] ||= { answers: {} }).answers)[r.subject] = JSON.parse(r.data);
   for (const r of man.results) ((manual[r.name] ||= {})[r.subject] ||= {})[r.q] = r.pts;
-  return { config: cfg ? JSON.parse(cfg) : null, students, manual, alias, campOf, ver: v };
+  return { config: cfg ? JSON.parse(cfg) : null, students, manual, alias, campOf, selOf, ver: v };
 }
 
 const okName = (s) => typeof s === 'string' && s.length > 0 && s.length <= 60 && !(s in {}); // __proto__, constructor 같은 이름은 객체 키로 쓰면 깨지므로 거부
@@ -42,12 +46,13 @@ const okSubj = (s) => typeof s === 'string' && /^[a-z]{1,20}$/.test(s);
 const SAFE = /^[^<>"'&\\]{1,40}$/, TYPES = ['mc', 'multi', 'short', 'essay'];
 const pair = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isInteger);
 const longest = (q, k) => q[k] == null || (typeof q[k] === 'string' && q[k].length <= 2000);
+const boolish = (q) => q.free == null || typeof q.free === 'boolean';
 function validConfig(c) {
   if (!Array.isArray(c?.subjects) || c.subjects.length > 20 || !Number.isFinite(c.version)) return false;
   return c.subjects.every((s) => s && okSubj(s.id) && SAFE.test(s.name) && (s.group === 'common' || s.group === 'select')
     && Array.isArray(s.alias) && s.alias.length <= 10 && s.alias.every((a) => typeof a === 'string' && SAFE.test(a))
     && Array.isArray(s.questions) && s.questions.length <= 200
-    && s.questions.every((q, i) => q && q.n === i + 1 && TYPES.includes(q.type) && typeof q.pts === 'number' && q.pts >= 0 && q.pts <= 100 && ['ans', 'half', 'wrong'].every((k) => longest(q, k)))
+    && s.questions.every((q, i) => q && q.n === i + 1 && TYPES.includes(q.type) && typeof q.pts === 'number' && q.pts >= 0 && q.pts <= 100 && boolish(q) && ['ans', 'half', 'wrong'].every((k) => longest(q, k)))
     && (!s.camps || (Object.keys(s.camps).length <= 10 && Object.entries(s.camps).every(([k, v]) => SAFE.test(k) && pair(v)) && pair(s.common))));
 }
 
@@ -73,7 +78,7 @@ async function apply(db, op) {
     if (!validConfig(op.config) || s.length > 300000) throw bad('config');
     st.push(db.prepare("INSERT INTO meta (k, v) VALUES ('config', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(s));
   } else if (op?.type === 'setQ') { // 문항 하나의 항목 하나만 변경
-    if (!['type', 'pts', 'ans', 'half', 'wrong'].includes(op.field) || !Number.isInteger(op.n)) throw bad('setQ');
+    if (!['type', 'pts', 'ans', 'half', 'wrong', 'free'].includes(op.field) || !Number.isInteger(op.n)) throw bad('setQ');
     await mutateConfig(db, (cfg) => { findQ(cfg, op)[op.field] = op.value; }); // 값 형식은 validConfig가 검사
     return ver(db);
   } else if (op?.type === 'appendQ') { // 정답/반만/오답 표기 목록에 표기 하나 추가
@@ -94,7 +99,11 @@ async function apply(db, op) {
     else throw bad('pts');
   } else if (op?.type === 'delStudent') {
     if (!okName(op.name)) throw bad('name');
-    st.push(db.prepare('DELETE FROM answers WHERE name = ?').bind(op.name), db.prepare('DELETE FROM manual WHERE name = ?').bind(op.name), db.prepare('DELETE FROM camp_of WHERE name = ?').bind(op.name));
+    st.push(db.prepare('DELETE FROM answers WHERE name = ?').bind(op.name), db.prepare('DELETE FROM manual WHERE name = ?').bind(op.name), db.prepare('DELETE FROM camp_of WHERE name = ?').bind(op.name), db.prepare('DELETE FROM sel_of WHERE name = ?').bind(op.name));
+  } else if (op?.type === 'setSel') { // 선택과목 수동 지정 (subject가 null이면 자동, 'none'이면 선택영역 반영 안 함)
+    if (!okName(op.name) || !(op.subject == null || okSubj(op.subject))) throw bad('sel');
+    st.push(op.subject == null ? db.prepare('DELETE FROM sel_of WHERE name = ?').bind(op.name)
+      : db.prepare('INSERT INTO sel_of (name, subject) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET subject = excluded.subject').bind(op.name, op.subject));
   } else if (op?.type === 'setCamp') { // 캠프 수동 지정 (camp가 null이면 자동 판별로 되돌림)
     if (!okName(op.name) || !(op.camp == null || (typeof op.camp === 'string' && op.camp.length > 0 && op.camp.length <= 20))) throw bad('camp');
     st.push(op.camp == null ? db.prepare('DELETE FROM camp_of WHERE name = ?').bind(op.name)
@@ -110,11 +119,13 @@ async function apply(db, op) {
       db.prepare('DELETE FROM manual WHERE name = ?').bind(f),
       db.prepare('UPDATE OR IGNORE camp_of SET name = ? WHERE name = ?').bind(to, f),
       db.prepare('DELETE FROM camp_of WHERE name = ?').bind(f),
+      db.prepare('UPDATE OR IGNORE sel_of SET name = ? WHERE name = ?').bind(to, f),
+      db.prepare('DELETE FROM sel_of WHERE name = ?').bind(f),
       db.prepare('UPDATE alias SET dst = ? WHERE dst = ?').bind(to, f),
       db.prepare('INSERT INTO alias (src, dst) VALUES (?, ?) ON CONFLICT(src) DO UPDATE SET dst = excluded.dst').bind(f, to),
     );
   } else if (op?.type === 'clearAll') {
-    st.push(db.prepare('DELETE FROM answers'), db.prepare('DELETE FROM manual'), db.prepare('DELETE FROM alias'), db.prepare('DELETE FROM camp_of'));
+    st.push(db.prepare('DELETE FROM answers'), db.prepare('DELETE FROM manual'), db.prepare('DELETE FROM alias'), db.prepare('DELETE FROM camp_of'), db.prepare('DELETE FROM sel_of'));
   } else throw bad('op');
   await db.batch([...st, bump(db)]);
   return ver(db);

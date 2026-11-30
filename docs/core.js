@@ -6,9 +6,11 @@
   const normMulti = (s) => [...new Set(digits(s))].sort().join(',');
   const normShort = (s) => String(s ?? '').toLowerCase().replace(/[\s.,，。!?'"“”‘’「」『』()\[\]{}\-~·ㆍ]/g, '');
   const blank = (v) => v == null || String(v).trim() === '';
+  const own = (o, k) => Object.hasOwn(o || {}, k);
   const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
   function grade(q, raw, manualPts) {
+    if (q.free) return { ok: true, pts: q.pts, pending: false, free: true }; // 전원 정답 처리: 답과 상관없이 만점
     if (q.type === 'essay') {
       if (blank(raw)) return { ok: false, pts: 0, pending: false };
       const pts = manualPts == null ? 0 : Math.max(0, Math.min(Number(manualPts) || 0, q.pts));
@@ -60,7 +62,7 @@
       const qs = scope(s, camp);
       const o = { score: 0, max: 0, pending: 0, detail: {}, taken: qs.some((q) => !blank(ans[q.n])) };
       for (const q of qs) {
-        const g = grade(q, ans[q.n], manual?.[st.name]?.[s.id]?.[q.n]);
+        const g = grade(o.taken ? q : { ...q, free: false }, ans[q.n], manual?.[st.name]?.[s.id]?.[q.n]); // 영역을 아예 안 푼 사람에게는 전원 정답 점수도 주지 않음
         o.detail[q.n] = { ...g, raw: ans[q.n] };
         o.score += g.pts; o.max += q.pts; o.pending += g.pending ? 1 : 0;
       }
@@ -68,6 +70,15 @@
       out.pending += o.pending;
       if (s.group === 'common') { out.total += o.score; out.max += o.max; }
     }
+    // 선택영역: 지정(st.sel)이 있으면 그 과목, 없으면 1개만 응시했을 때 그 과목. 2개 이상 응시했는데 지정이 없으면 0점 처리(안내문 규정)
+    const picked = cfg.subjects.filter((s) => s.group === 'select' && out.subjects[s.id].taken);
+    out.selTaken = picked.map((s) => s.id);
+    const isSel = (id) => cfg.subjects.some((s) => s.id === id && s.group === 'select');
+    if (st.sel === 'none') out.sel = null;
+    else if (st.sel && isSel(st.sel)) out.sel = st.sel;
+    else if (picked.length === 1) out.sel = picked[0].id;
+    else { out.sel = null; if (picked.length > 1) out.flags.push(`선택과목 ${picked.length}개 제출(${picked.map((s) => s.name).join(', ')}): 선택영역 0점 처리 (관리 탭에서 지정 가능)`); }
+    if (out.sel) { out.total += out.subjects[out.sel].score; out.max += out.subjects[out.sel].max; }
     return out;
   }
 
@@ -76,8 +87,8 @@
   const CUTS = [4, 11, 23, 40, 60, 77, 89, 96, 100];
   const gradeOf = (arr, x) => CUTS.findIndex((c) => (arr.filter((v) => v >= x).length / arr.length) * 100 <= c) + 1;
 
-  function analyze(cfg, students, manual, campOf) {
-    const rows = Object.entries(students).map(([name, st]) => ({ name, res: scoreStudent(cfg, { ...st, name, camp: campOf?.[name] }, manual) }));
+  function analyze(cfg, students, manual, campOf, selOf) {
+    const rows = Object.entries(students).map(([name, st]) => ({ name, res: scoreStudent(cfg, { ...st, name, camp: own(campOf, name) ? campOf[name] : undefined, sel: own(selOf, name) ? selOf[name] : undefined }, manual) }));
     // 순위·백분위는 공통 영역을 하나라도 푼 응시자끼리만 비교 (선택영역만 푼 사람의 0점이 섞이지 않게)
     const common = (r) => cfg.subjects.some((s) => s.group === 'common' && r.res.subjects[s.id].taken);
     const stats = { rows, subjects: {}, questions: {}, camps: {}, totals: rows.filter(common).map((r) => r.res.total) };
@@ -135,7 +146,7 @@
     }
     if (!Object.keys(t.answers).length) delete S.students[to]; // 아무 답안도 없으면 응시자로 만들지 않음 (별칭만 기록)
     delete S.students[from]; delete S.manual[from];
-    if (S.campOf?.[from]) { S.campOf[to] ||= S.campOf[from]; delete S.campOf[from]; } // 수동 캠프는 대표 이름 것을 우선
+    for (const k of ['campOf', 'selOf']) if (S[k]?.[from]) { S[k][to] ||= S[k][from]; delete S[k][from]; } // 수동 캠프·선택과목은 대표 이름 것을 우선
     for (const k of Object.keys(S.alias)) if (S.alias[k] === from) S.alias[k] = to;
     S.alias[from] = to;
     return dropped;
