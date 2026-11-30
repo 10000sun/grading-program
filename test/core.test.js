@@ -10,6 +10,8 @@ sub('history').questions[26].ans = '2';           // 27번(mc)
 sub('history').questions[27].ans = '만해,Manhae';   // 28번 단답
 sub('content').questions[7].ans = '1,3';           // 8번 복수
 const camp = sub('camp');
+const freeQ = camp.questions[20]; assert.equal(freeQ.free, true); // 기본 설정: 캠프 21번은 전원 정답
+freeQ.free = false; // 아래 기존 테스트는 전원 정답 없이 검증
 camp.questions[5].ans = '2';   // 6번 (나래)
 camp.questions[15].ans = '4';  // 16번 (공통)
 
@@ -81,6 +83,26 @@ assert.equal(C.scoreStudent(cfg, { name: 'x', camp: 'constructor', answers: { ca
 const coh = C.analyze(cfg, { 공통: { answers: { history: { 1: '3' } } }, 선택만: { answers: { art: { 1: '5' } } } }, {});
 const byName = Object.fromEntries(coh.rows.map((r) => [r.name, r.res]));
 assert.deepEqual([byName.공통.rank, byName.공통.pct, byName.선택만.rank, byName.선택만.pct, coh.totals.length], [1, 50, null, null, 1]);
+// 전원 정답: 답이 비어 있어도 만점, 단 그 영역을 아예 안 푼 사람은 제외
+freeQ.free = true;
+const fr = C.analyze(cfg, { 응시: { answers: { camp: { 6: '1' } } }, 미응시: { answers: { history: { 1: '3' } } } }, {}, {});
+const frm = Object.fromEntries(fr.rows.map((r) => [r.name, r.res]));
+assert.deepEqual([frm.응시.subjects.camp.detail[21].pts, frm.응시.subjects.camp.detail[21].ok, frm.미응시.subjects.camp.score], [freeQ.pts, true, 0]);
+assert.equal(fr.questions.camp[21].wrongRate, 0); // 정답률 100%로 집계
+freeQ.free = false;
+
+// 선택영역: 1개만 응시하면 자동 반영, 2개 이상이면 지정 전까지 0점 + 경고, 지정하면 그 과목, 'none'은 반영 안 함
+const art = sub('art'), game = sub('game');
+const base = { history: { 1: '3' } };
+const sc = (answers, sel) => C.scoreStudent(cfg, { name: 'z', answers: { ...base, ...answers }, sel });
+const one = sc({ art: { 1: '5' } });
+assert.deepEqual([one.sel, one.total], ['art', one.subjects.history.score + one.subjects.art.score]);
+const dbl = sc({ art: { 1: '5' }, game: { 1: '4' } });
+assert.deepEqual([dbl.sel, dbl.total, dbl.flags.length, dbl.selTaken.length], [null, dbl.subjects.history.score, 1, 2]);
+const pick = sc({ art: { 1: '5' }, game: { 1: '4' } }, 'game');
+assert.deepEqual([pick.sel, pick.total, pick.flags.length], ['game', pick.subjects.history.score + pick.subjects.game.score, 0]);
+assert.equal(sc({ art: { 1: '5' } }, 'none').total, one.subjects.history.score);
+assert.equal(sc({ art: { 1: '5' } }, 'history').sel, 'art'); // 선택과목이 아닌 값은 무시하고 자동
 console.log('ok');
 
 // 기본 설정 점검: 서술 외에는 정답이 모두 있고 형식이 맞아야 함

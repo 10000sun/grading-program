@@ -86,6 +86,23 @@ await call('POST', 'op', { type: 'delStudent', name: '다' });
 assert.deepEqual((await call('GET', 'state'))[1].campOf, {});
 await call('POST', 'op', { type: 'clearAll' });
 
+// 선택과목 수동 지정: 저장, 해제, 병합 때 이전, 삭제 때 정리 / 전원 정답 플래그
+await call('POST', 'op', { type: 'putAnswers', rows: [{ name: '선1', subject: 'art', answers: { 1: '1' } }, { name: '선2', subject: 'art', answers: { 1: '2' } }] });
+await call('POST', 'op', { type: 'setSel', name: '선1', subject: 'art' });
+await call('POST', 'op', { type: 'setSel', name: '선2', subject: 'none' });
+assert.deepEqual((await call('GET', 'state'))[1].selOf, { 선1: 'art', 선2: 'none' });
+await call('POST', 'op', { type: 'setSel', name: '선2', subject: null });
+await call('POST', 'op', { type: 'merge', from: '선1', to: '선3' });
+assert.deepEqual((await call('GET', 'state'))[1].selOf, { 선3: 'art' });
+assert.equal((await call('POST', 'op', { type: 'setSel', name: '선3', subject: '../x' }))[0], 400);
+await call('POST', 'op', { type: 'delStudent', name: '선3' });
+assert.deepEqual((await call('GET', 'state'))[1].selOf, {});
+await call('POST', 'op', { type: 'setQ', subject: 'art', n: 2, field: 'free', value: true });
+assert.equal((await call('GET', 'state'))[1].config.subjects[0].questions[1].free, true);
+assert.equal((await call('POST', 'op', { type: 'setQ', subject: 'art', n: 2, field: 'free', value: 'yes' }))[0], 400);
+await call('POST', 'op', { type: 'setQ', subject: 'art', n: 2, field: 'free', value: false });
+await call('POST', 'op', { type: 'clearAll' });
+
 const pre = await onRequest({ request: new Request('http://x/api/op', { method: 'OPTIONS' }), env, params: { route: ['op'] } });
 assert.equal(pre.status, 204);
 assert.equal(pre.headers.get('access-control-allow-origin'), '*');
