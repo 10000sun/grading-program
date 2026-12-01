@@ -12,7 +12,7 @@ const own = (o, k) => Object.hasOwn(o || {}, k);
 const safe = (n) => (n in {} ? n + '_' : n); // 'constructor', '__proto__' 같은 이름은 객체 키로 쓰면 깨지므로 변형
 const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
 
-let S = load(), tab = 'setup', log = [], sel = '', qSubj = 'history', qSort = false, showStd = false, rSubj = 'history';
+let S = load(), tab = 'setup', log = [], sel = '', qSubj = 'history', qSort = false, showStd = false, rSubj = 'history', dSubj = 'history';
 function load() {
   try { const j = JSON.parse(localStorage.getItem(KEY)); if (j?.config) { if (j.config.version !== DEFAULT_CONFIG.version) j.config = structuredClone(DEFAULT_CONFIG); return j; } } catch {}
   return { config: structuredClone(DEFAULT_CONFIG), students: {}, manual: {}, alias: {}, campOf: {}, selOf: {} };
@@ -61,14 +61,14 @@ const download = (name, blob) => { const a = document.createElement('a'); a.href
 const stats = () => Core.analyze(S.config, S.students, S.manual, S.campOf, S.selOf);
 
 // ---------- 탭 ----------
-const TABS = [['setup', '1. 정답 세팅'], ['import', '2. 답안 업로드'], ['manual', '3. 수동 채점'], ['report', '4. 성적표'], ['items', '5. 문항 분석'], ['admin', '6. 응시자 관리']];
+const TABS = [['setup', '1. 정답 세팅'], ['import', '2. 답안 업로드'], ['manual', '3. 수동 채점'], ['report', '4. 성적표'], ['items', '5. 문항 분석'], ['admin', '6. 응시자 관리'], ['done', '7. 처리 완료']];
 let lastTab = tab;
 function render() {
   // 같은 탭을 다시 그릴 때는 펼쳐 둔 항목(details[data-k])과 스크롤 위치를 유지
   const main = $('#main'), same = lastTab === tab, y = scrollY;
   const keep = same ? [...main.querySelectorAll('details[data-k][open]')].map((d) => d.dataset.k) : [];
   $('#nav').innerHTML = TABS.map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('');
-  main.innerHTML = { setup, import: importTab, manual, report, items, admin }[tab]();
+  main.innerHTML = { setup, import: importTab, manual, report, items, admin, done }[tab]();
   main.querySelectorAll('details[data-k]').forEach((d) => { if (keep.includes(d.dataset.k)) d.open = true; });
   if (same) scrollTo(0, y);
   lastTab = tab;
@@ -106,6 +106,7 @@ document.addEventListener('change', (e) => {
     S.config = cfg; await op({ type: 'setConfig', config: cfg }); render();
   });
   else if (e.target.id === 'selStudent') { sel = e.target.value; render(); }
+  else if (e.target.id === 'doneSubj') { dSubj = e.target.value; render(); }
   else if (e.target.id === 'subjSel') { rSubj = e.target.value; render(); }
   else if (e.target.id === 'showStd') { showStd = e.target.checked; render(); }
   else if (e.target.id === 'qSubj') { qSubj = e.target.value; render(); }
@@ -218,6 +219,36 @@ ${wrong.map(([, v]) => `<tr><td class="l">${esc(v.raw)}</td><td>${v.count}명</t
     }
   }
   return guide('③ 서술형 점수를 주세요.', '서술형은 점수 입력, 단답은 오답 중 정답으로 인정할 표기를 눌러 추가합니다. (건너뛰어도 됩니다)') + (out.join('') || '<p class="mut">검토할 항목이 없습니다.</p>');
+}
+
+// ---------- 7. 처리 완료 ----------
+// 영역을 고르면 단답은 응시자가 쓴 답을 정답/반만/오답 확정/미검토로 나눠, 서술형은 채점 현황을 보여줌 (수동 채점 탭에서 처리한 결과 확인용)
+const STAT = { ok: ['정답', 'ok'], half: ['반만 인정', 'half'], bad: ['오답 확정', 'bad'], new: ['미검토', 'new'] };
+function done() {
+  const st = stats(), s = subj(dSubj) || S.config.subjects[0], out = [];
+  for (const q of s.questions) {
+    if (q.type === 'short') {
+      const wrongSet = new Set(String(q.wrong || '').split(',').map(Core.normShort).filter(Boolean));
+      const rows = Object.entries(st.questions[s.id][q.n].dist).map(([k, v]) => ({ v, state: v.ok ? 'ok' : v.half ? 'half' : wrongSet.has(k) ? 'bad' : 'new', blank: k === '무응답' }));
+      if (!rows.length) continue;
+      const n = (t) => rows.filter((x) => x.state === t && !x.blank).length, pending = n('new');
+      const order = ['ok', 'half', 'bad', 'new'];
+      rows.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || b.v.count - a.v.count);
+      out.push(`<details class="sj" ${sv(s)} data-k="d-${s.id}-${q.n}"><summary>${dot(s)}${s.name} ${q.n}번 (단답) ${q.free ? '<span class="badge">전원 정답</span>' : `<span class="st ok">정답 ${n('ok')}종</span> <span class="st half">반만 ${n('half')}종</span> <span class="st bad">오답 확정 ${n('bad')}종</span> ${pending ? `<span class="st new">미검토 ${pending}종</span>` : '<span class="badge ok">✓ 검토 끝</span>'}`}</summary>
+<div class="ref"><b>모범답안</b> ${esc(String(q.ans || '').split(',').filter(Boolean).join(' / ')) || '-'}</div>
+<table><tr><th>처리</th><th>응시자가 쓴 답</th><th>인원</th></tr>${rows.map((x) => `<tr><td><span class="st ${STAT[x.state][1]}">${x.blank ? '무응답' : STAT[x.state][0]}</span></td><td class="l">${x.blank ? '<span class="mut">(비어 있음)</span>' : esc(x.v.raw)}</td><td>${x.v.count}명</td></tr>`).join('')}</table></details>`);
+    } else if (q.type === 'essay') {
+      const rows = st.rows.map((r) => ({ r, d: r.res.subjects[s.id].detail[q.n] })).filter((x) => x.d && !Core.blank(x.d.raw));
+      if (!rows.length) continue;
+      const graded = rows.filter((x) => !x.d.pending).length;
+      out.push(`<details class="sj" ${sv(s)} data-k="d-${s.id}-${q.n}"><summary>${dot(s)}${s.name} ${q.n}번 (서술, ${q.pts}점) ${q.free ? '<span class="badge">전원 정답</span>' : `<span class="st ${graded === rows.length ? 'ok' : 'new'}">채점 ${graded}/${rows.length}</span>`}</summary>
+<div class="ref"><b>모범답안</b> <span style="white-space:pre-wrap">${esc(q.ans) || '-'}</span></div>
+<table><tr><th>이름</th><th>답</th><th>점수</th></tr>${rows.map(({ r, d }) => `<tr><td class="l">${esc(r.name)}</td><td class="l" style="white-space:normal;max-width:520px">${esc(d.raw)}</td><td>${d.pending ? '<span class="st new">미채점</span>' : `<b>${d.pts}</b> / ${q.pts}`}</td></tr>`).join('')}</table></details>`);
+    }
+  }
+  return guide('⑦ 처리 완료한 답을 확인하세요.', '영역을 고르면 단답은 응시자가 쓴 답이 정답·반만 인정·오답 확정·미검토 중 어디로 처리됐는지, 서술형은 채점 현황이 나옵니다. 고치려면 ① 정답 세팅의 해당 문항 칸을 수정하세요.')
+    + `<p>영역: <select id="doneSubj">${S.config.subjects.map((x) => `<option value="${x.id}" ${x.id === s.id ? 'selected' : ''}>${x.name}${x.group === 'select' ? ' (선택)' : ''}</option>`).join('')}</select></p>`
+    + (out.join('') || '<p class="mut">이 영역에 응시자 답안이 없습니다.</p>');
 }
 
 // ---------- 4. 성적표 ----------
